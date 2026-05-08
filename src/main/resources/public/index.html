@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Транслятор Псевдокода</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f4f9; margin: 0; padding: 20px; }
+        .header { text-align: center; margin-bottom: 20px; }
+        .container { display: flex; gap: 20px; height: 60vh; }
+        .panel { flex: 1; display: flex; flex-direction: column; background: white; padding: 15px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        textarea { flex: 1; resize: none; padding: 10px; font-family: 'Courier New', Courier, monospace; font-size: 14px; border: 1px solid #ccc; border-radius: 4px; outline: none; }
+        .controls { text-align: center; margin-top: 20px; }
+        select, button { padding: 10px 20px; font-size: 16px; cursor: pointer; border: none; border-radius: 5px; margin: 0 5px; }
+        .btn-compile { background-color: #4CAF50; color: white; font-weight: bold; }
+        .btn-compile:hover { background-color: #45a049; }
+        .file-controls { display: flex; justify-content: space-between; margin-top: 10px; }
+        .file-btn { background-color: #008CBA; color: white; padding: 5px 15px; font-size: 14px; border-radius: 3px; cursor: pointer; }
+        .error-text { color: red; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h1>Транслятор Кириллических Алгоритмов</h1>
+</div>
+
+<div class="container">
+    <div class="panel">
+        <h3>Входной псевдокод</h3>
+        <textarea id="input-code" placeholder="Напишите код здесь...&#10;переменная x = 10"></textarea>
+
+        <div class="file-controls">
+            <input type="file" id="file-uploader" accept=".txt" style="display: none;" onchange="loadFromFile(event)">
+            <label for="file-uploader" class="file-btn">📂 Загрузить из .txt</label>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h3>Результат компиляции</h3>
+        <textarea id="output-code" readonly placeholder="Здесь появится готовый код..."></textarea>
+
+        <div class="file-controls">
+            <span>Скачать как:</span>
+            <div>
+                <button class="file-btn" onclick="downloadFile('native')">Сохранить код</button>
+                <button class="file-btn" onclick="downloadFile('.txt')">Сохранить .txt</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="controls">
+    <select id="target-lang">
+        <option value="python">Python</option>
+        <option value="java">Java</option>
+    </select>
+    <button class="btn-compile" onclick="compileCode()">🚀 Скомпилировать</button>
+</div>
+
+<script>
+    // Функция отправки кода на наш Java-сервер
+    async function compileCode() {
+        const pseudocode = document.getElementById('input-code').value;
+        const lang = document.getElementById('target-lang').value;
+        const outputArea = document.getElementById('output-code');
+
+        if (!pseudocode.trim()) return alert("Введите код!");
+
+        outputArea.classList.remove('error-text');
+        outputArea.value = "Компиляция...";
+
+        try {
+            // Отправляем POST запрос на наш Javalin сервер
+            const response = await fetch(`/compile?lang=${lang}`, {
+                method: 'POST',
+                body: pseudocode
+            });
+
+            const result = await response.text();
+
+            if (response.ok) {
+                outputArea.value = result;
+            } else {
+                outputArea.classList.add('error-text');
+                outputArea.value = result; // Выводим текст ошибки
+            }
+        } catch (e) {
+            outputArea.classList.add('error-text');
+            outputArea.value = "Ошибка соединения с сервером.";
+        }
+    }
+
+    // Чтение загруженного файла (Работает прямо в браузере!)
+    function loadFromFile(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            document.getElementById('input-code').value = e.target.result;
+        };
+        // Читаем в кодировке UTF-8
+        reader.readAsText(file, "UTF-8");
+
+        // Сбрасываем input, чтобы можно было загрузить тот же файл еще раз
+        event.target.value = "";
+    }
+
+    // Создание и скачивание файла из правого окна
+    function downloadFile(extensionType) {
+        const text = document.getElementById('output-code').value;
+        if (!text || text.includes("ОШИБКА КОМПИЛЯЦИИ")) return alert("Нет готового кода для скачивания!");
+
+        let extension = extensionType;
+        if (extensionType === 'native') {
+            const lang = document.getElementById('target-lang').value;
+            extension = lang === 'python' ? '.py' : '.java';
+        }
+
+        // Создаем виртуальный файл в памяти браузера
+        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+
+        // Задаем имя файла (например: result.py или result.txt)
+        link.download = "result" + extension;
+
+        // Имитируем клик по ссылке для скачивания
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+</script>
+</body>
+</html>
