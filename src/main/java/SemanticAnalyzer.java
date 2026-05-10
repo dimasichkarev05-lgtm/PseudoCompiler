@@ -1,40 +1,61 @@
+// ==============================================================================
+// Импорты структур данных для работы с памятью компилятора
+// ==============================================================================
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
+/**
+ * ==============================================================================
+ * Класс SemanticAnalyzer (Семантический анализатор)
+ * ==============================================================================
+ * Наследуется от базового визитора ANTLR. Возвращает тип <Void>, так как
+ * его задача — не генерировать код, а просто пройтись по дереву и проверить
+ * логическую правильность программы (существование переменных и функций).
+ */
 public class SemanticAnalyzer extends PseudocodeBaseVisitor<Void> {
 
-    // Стек для хранения "областей видимости". 
-    // Когда мы заходим в функцию, мы создаем новую область для её локальных параметров.
+    // ==============================================================================
+    // СТРУКТУРЫ ДАННЫХ ДЛЯ ХРАНЕНИЯ СОСТОЯНИЯ (СИМВОЛЬНЫЕ ТАБЛИЦЫ)
+    // ==============================================================================
+
+    // Стек областей видимости (Scopes).
+    // Двусторонняя очередь (Deque) работает по принципу LIFO (последним пришел - первым ушел).
+    // Каждый элемент стека — это множество (Set) имен переменных, доступных в текущем блоке.
+    // Это позволяет реализовать локальные переменные (например, внутри функции или цикла).
     private final Deque<Set<String>> scopes = new ArrayDeque<>();
-    // Отдельный список для хранения названий функций
+
+    // Множество для хранения имен всех объявленных в программе функций.
     private final Set<String> declaredFunctions = new HashSet<>();
 
+    // Список для бережного сбора всех логических ошибок.
+    // Если список останется пустым после проверки дерева, значит код семантически верен.
+    public final List<String> errors = new ArrayList<>();
+
+    /**
+     * Конструктор анализатора.
+     * При создании сразу открывает "Глобальную" область видимости.
+     */
     public SemanticAnalyzer() {
-        // При запуске создаем глобальную область видимости
         scopes.push(new HashSet<>());
     }
 
-    @Override
-    public Void visitProgram(PseudocodeParser.ProgramContext ctx) {
-        // ПЕРВЫЙ ПРОХОД: Ищем и запоминаем все функции в программе до начала проверки
-        for (PseudocodeParser.StatementContext stmt : ctx.block().statement()) {
-            if (stmt.funcDecl() != null) {
-                String funcName = stmt.funcDecl().ID(0).getText();
-                declaredFunctions.add(funcName);
-            }
-        }
-        // ВТОРОЙ ПРОХОД: Запускаем стандартную проверку всего блока
-        return visit(ctx.block());
-    }
-
-    // Вспомогательный метод: добавить переменную
+    /**
+     * Вспомогательный метод: регистрирует новую переменную в ТЕКУЩЕЙ области видимости.
+     * scopes.peek() берет самый верхний (текущий) уровень стека.
+     */
     private void declareVariable(String name) {
-        scopes.peek().add(name); // Добавляем в текущую (верхнюю) область
+        scopes.peek().add(name);
     }
 
-    // Вспомогательный метод: проверить, существует ли переменная
+    /**
+     * Вспомогательный метод: проверяет, существует ли переменная.
+     * Проходит по всему стеку сверху вниз (от локальной области видимости к глобальной).
+     * Если переменная найдена хотя бы на одном уровне, возвращает true.
+     */
     private boolean isVariableDeclared(String name) {
         for (Set<String> scope : scopes) {
             if (scope.contains(name)) return true;
@@ -42,76 +63,128 @@ public class SemanticAnalyzer extends PseudocodeBaseVisitor<Void> {
         return false;
     }
 
+    // ==============================================================================
+    // ЛОГИКА ОБХОДА ДЕРЕВА (ВИЗИТОРЫ)
+    // ==============================================================================
+
+    /**
+     * Точка входа в программу.
+     * Использует технику "Двухпроходной компиляции" для функций (Hoisting).
+     */
+    @Override
+    public Void visitProgram(PseudocodeParser.ProgramContext ctx) {
+        // ПЕРВЫЙ ПРОХОД: пробегаем по всем инструкциям и ищем объявления функций.
+        // Запоминаем их имена до того, как начнем проверять основной код.
+        // Это позволяет вызывать функцию на строке 5, даже если она написана на строке 20.
+        for (PseudocodeParser.StatementContext stmt : ctx.block().statement()) {
+            if (stmt.funcDecl() != null) {
+                String funcName = stmt.funcDecl().ID().getText();
+                declaredFunctions.add(funcName);
+            }
+        }
+
+        // ВТОРОЙ ПРОХОД: запускаем стандартную проверку всего блока программы.
+        return visit(ctx.block());
+    }
+
+    /**
+     * Проверка объявления переменной (например: переменная х = 5).
+     */
     @Override
     public Void visitVarDecl(PseudocodeParser.VarDeclContext ctx) {
-        String varName = ctx.ID().getText();
-        declareVariable(varName); // Запоминаем, что переменная объявлена
+        // Защита от синтаксической ошибки (если пользователь написал "переменная = 5" и забыл имя).
+        if (ctx.ID() != null) {
+            declareVariable(ctx.ID().getText()); // Добавляем имя переменной в память
+        }
+        // Обязательно идем вглубь дерева, чтобы проверить правую часть (значение после '=')
         return visitChildren(ctx);
     }
 
+    /**
+     * Проверка операции присваивания (например: х = 10).
+     */
     @Override
     public Void visitAssignment(PseudocodeParser.AssignmentContext ctx) {
         String varName = ctx.ID().getText();
+        // Если мы пытаемся присвоить значение переменной, которой нет в памяти — это ошибка.
         if (!isVariableDeclared(varName)) {
-            // Если пытаемся присвоить значение неизвестной переменной - падаем с ошибкой!
-            throw new RuntimeException("ОШИБКА КОМПИЛЯЦИИ: Переменная '" + varName + "' не объявлена перед присваиванием!");
+            errors.add("ОШИБКА: Переменная '" + varName + "' не объявлена перед присваиванием!");
         }
-        return visitChildren(ctx);
+        return visitChildren(ctx); // Проверяем правую часть выражения
     }
 
-    @Override
-    public Void visitForStmt(PseudocodeParser.ForStmtContext ctx) {
-        // 1. Открываем новую локальную область видимости специально для цикла
-        scopes.push(new HashSet<>());
-
-        // 2. Неявно "объявляем" переменную-счетчик (например, 'i')
-        // Берем её имя прямо из левой части выражения (i = 1)
-        String varName = ctx.assignment().ID().getText();
-        declareVariable(varName);
-
-        // 3. Теперь проверяем всё остальное: само присваивание, условие и тело цикла
-        visitChildren(ctx);
-
-        // 4. Закрываем область видимости (переменная 'i' "умирает" после завершения цикла)
-        scopes.pop();
-
-        return null;
-    }
-
+    /**
+     * Проверка использования переменной внутри выражения (например: y = x + 2).
+     * Сработает для переменной 'x'.
+     */
     @Override
     public Void visitIdExpr(PseudocodeParser.IdExprContext ctx) {
         String varName = ctx.ID().getText();
+        // Если мы используем переменную в математике/выводе, но её не существует — это ошибка.
         if (!isVariableDeclared(varName)) {
-            // Если используем неизвестную переменную (например, в условии или математике)
-            throw new RuntimeException("ОШИБКА КОМПИЛЯЦИИ: Использование необъявленной переменной '" + varName + "'!");
+            errors.add("ОШИБКА: Использование необъявленной переменной '" + varName + "'!");
         }
+        // Возвращаем null, так как у переменной (листа дерева) больше нет "детей" для проверки
         return null;
     }
 
+    /**
+     * Проверка самого тела функции при её объявлении.
+     */
     @Override
     public Void visitFuncDecl(PseudocodeParser.FuncDeclContext ctx) {
-        String funcName = ctx.ID(0).getText();
-        //declaredFunctions.add(funcName); // Запоминаем имя функции
+        String funcName = ctx.ID().getText();
 
-        scopes.push(new HashSet<>()); // Открываем новую область видимости для функции
+        // ВАЖНО: Открываем новую, изолированную область видимости.
+        // Переменные внутри функции не должны "засорять" глобальную память.
+        scopes.push(new HashSet<>());
 
-        // Запоминаем параметры функции как локальные переменные
-        for (int i = 1; i < ctx.ID().size(); i++) {
-            declareVariable(ctx.ID(i).getText());
+        // Регистрируем все параметры функции как локальные переменные.
+        for (int i = 0; i < ctx.param().size(); i++) {
+            declareVariable(ctx.param(i).ID().getText());
         }
 
-        visit(ctx.block()); // Проверяем всё, что внутри функции
+        // Проверяем внутренности функции (всё её тело)
+        visit(ctx.block());
 
-        scopes.pop(); // Закрываем область видимости при выходе из функции
+        // ВАЖНО: Закрываем (удаляем) область видимости.
+        // Локальные переменные и параметры функции "умирают" в этот момент.
+        scopes.pop();
         return null;
     }
 
+    /**
+     * Проверка вызова функции (например: магия(5)).
+     */
     @Override
     public Void visitFuncCall(PseudocodeParser.FuncCallContext ctx) {
         String funcName = ctx.ID().getText();
+        // Проверяем, есть ли вызываемая функция в нашем списке известных функций (собранном при первом проходе).
         if (!declaredFunctions.contains(funcName)) {
-            throw new RuntimeException("ОШИБКА КОМПИЛЯЦИИ: Вызов несуществующей функции '" + funcName + "'!");
+            errors.add("ОШИБКА: Вызов несуществующей функции '" + funcName + "'!");
         }
+        // Проверяем аргументы, которые мы передаем в функцию (они тоже могут содержать ошибки)
         return visitChildren(ctx);
+    }
+
+    /**
+     * Проверка цикла for (от...до).
+     */
+    @Override
+    public Void visitForStmt(PseudocodeParser.ForStmtContext ctx) {
+        // Открываем локальную область видимости специально для цикла.
+        scopes.push(new HashSet<>());
+
+        // Неявно объявляем переменную-счетчик (например, 'i').
+        // В псевдокоде не нужно писать слово "переменная" в цикле, компилятор делает это сам.
+        String varName = ctx.assignment().ID().getText();
+        declareVariable(varName);
+
+        // Проверяем само присваивание, условие и тело цикла
+        visitChildren(ctx);
+
+        // Закрываем область видимости. Переменная-счетчик пропадает из памяти после завершения цикла.
+        scopes.pop();
+        return null;
     }
 }

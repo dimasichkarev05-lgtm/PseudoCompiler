@@ -4,18 +4,102 @@
     <meta charset="UTF-8">
     <title>Транслятор Псевдокода</title>
     <style>
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f4f9; margin: 0; padding: 20px; }
-        .header { text-align: center; margin-bottom: 20px; }
-        .container { display: flex; gap: 20px; height: 60vh; }
-        .panel { flex: 1; display: flex; flex-direction: column; background: white; padding: 15px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
-        textarea { flex: 1; resize: none; padding: 10px; font-family: 'Courier New', Courier, monospace; font-size: 14px; border: 1px solid #ccc; border-radius: 4px; outline: none; }
-        .controls { text-align: center; margin-top: 20px; }
-        select, button { padding: 10px 20px; font-size: 16px; cursor: pointer; border: none; border-radius: 5px; margin: 0 5px; }
-        .btn-compile { background-color: #4CAF50; color: white; font-weight: bold; }
-        .btn-compile:hover { background-color: #45a049; }
-        .file-controls { display: flex; justify-content: space-between; margin-top: 10px; }
-        .file-btn { background-color: #008CBA; color: white; padding: 5px 15px; font-size: 14px; border-radius: 3px; cursor: pointer; }
-        .error-text { color: red; }
+        /* ==========================================================================
+           1. ГЛОБАЛЬНЫЕ СТИЛИ
+           ========================================================================== */
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; /* Современный шрифт без засечек */
+            background-color: #f4f4f9; /* Мягкий светло-серый фон, чтобы не уставали глаза */
+            margin: 0;
+            padding: 20px;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        /* ==========================================================================
+           2. СЕТКА И КАРКАС ИНТЕРФЕЙСА
+           ========================================================================== */
+        .container {
+            display: flex;       /* Включаем Flexbox для расположения окон в один ряд */
+            gap: 20px;           /* Отступ между левым и правым окном */
+            height: 60vh;        /* Высота контейнера: 60% от высоты экрана (Viewport Height) */
+        }
+
+        .panel {
+            flex: 1;             /* Обе панели занимают равное свободное пространство (50/50) */
+            display: flex;
+            flex-direction: column; /* Элементы внутри панели идут сверху вниз */
+            background: white;
+            padding: 15px;
+            border-radius: 8px;  /* Скругление углов */
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1); /* Легкая тень для эффекта объема */
+        }
+
+        /* ==========================================================================
+           3. ТЕКСТОВЫЕ ПОЛЯ (Редактор кода)
+           ========================================================================== */
+        textarea {
+            flex: 1;             /* Растягиваем поле на всю доступную высоту панели */
+            resize: none;        /* Запрещаем пользователю вручную менять размер поля */
+            padding: 10px;
+            font-family: 'Courier New', Courier, monospace; /* Моноширинный шрифт для кода */
+            font-size: 14px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            outline: none;       /* Убираем стандартную синюю рамку при клике */
+        }
+
+        /* ==========================================================================
+           4. КНОПКИ И УПРАВЛЕНИЕ
+           ========================================================================== */
+        .controls {
+            text-align: center;
+            margin-top: 20px;
+        }
+
+        select, button {
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;     /* Меняем курсор на "палец" при наведении */
+            border: none;
+            border-radius: 5px;
+            margin: 0 5px;
+        }
+
+        /* Главная кнопка компиляции */
+        .btn-compile {
+            background-color: #4CAF50; /* Зеленый цвет */
+            color: white;
+            font-weight: bold;
+        }
+
+        .btn-compile:hover {
+            background-color: #45a049; /* Слегка затемняем при наведении мыши */
+        }
+
+        /* Блок с маленькими кнопками загрузки/сохранения файлов */
+        .file-controls {
+            display: flex;
+            justify-content: space-between; /* Раскидываем текст и кнопки по краям */
+            margin-top: 10px;
+        }
+
+        .file-btn {
+            background-color: #008CBA; /* Синий цвет */
+            color: white;
+            padding: 5px 15px;
+            font-size: 14px;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+
+        /* Класс для подсветки ошибок (добавляется динамически через JavaScript) */
+        .error-text {
+            color: red;
+        }
     </style>
 </head>
 <body>
@@ -58,77 +142,107 @@
 </div>
 
 <script>
-    // Функция отправки кода на наш Java-сервер
+    /**
+     * АСИНХРОННАЯ ФУНКЦИЯ КОМПИЛЯЦИИ
+     * Собирает данные из интерфейса и отправляет их на наш Java-сервер (Javalin).
+     */
     async function compileCode() {
+        // Получаем ссылки на DOM-элементы интерфейса
         const pseudocode = document.getElementById('input-code').value;
         const lang = document.getElementById('target-lang').value;
         const outputArea = document.getElementById('output-code');
 
+        // Простая защита: если окно пустое (только пробелы), ничего не делаем
         if (!pseudocode.trim()) return alert("Введите код!");
 
+        // Сбрасываем красную подсветку ошибок с прошлого раза и пишем статус
         outputArea.classList.remove('error-text');
         outputArea.value = "Компиляция...";
 
         try {
-            // Отправляем POST запрос на наш Javalin сервер
+            // Отправляем HTTP POST запрос на наш локальный сервер
+            // await заставляет браузер подождать, пока сервер не пришлет ответ
             const response = await fetch(`/compile?lang=${lang}`, {
                 method: 'POST',
                 body: pseudocode
             });
 
+            // Читаем текст, который прислал Java-сервер
             const result = await response.text();
 
+            // response.ok означает, что сервер вернул статус 200 (Всё хорошо)
             if (response.ok) {
-                outputArea.value = result;
+                outputArea.value = result; // Вставляем готовый код
             } else {
+                // Если статус 400 или 500 (Ошибка) - красим текст в красный
                 outputArea.classList.add('error-text');
-                outputArea.value = result; // Выводим текст ошибки
+                outputArea.value = result; // Выводим список ошибок от SemanticAnalyzer'а
             }
         } catch (e) {
+            // Если сервер вообще не ответил (например, он выключен)
             outputArea.classList.add('error-text');
             outputArea.value = "Ошибка соединения с сервером.";
         }
     }
 
-    // Чтение загруженного файла (Работает прямо в браузере!)
+    /**
+     * ФУНКЦИЯ ЧТЕНИЯ ЛОКАЛЬНОГО ФАЙЛА
+     * Отрабатывает, когда пользователь выбирает файл .txt на своем компьютере.
+     * Файл читается прямо в браузере, без отправки на сервер!
+     */
     function loadFromFile(event) {
-        const file = event.target.files[0];
+        const file = event.target.files[0]; // Берем первый выбранный файл
         if (!file) return;
 
+        // Создаем встроенный в браузер объект для чтения файлов
         const reader = new FileReader();
+
+        // Эта функция вызовется автоматически, когда файл будет полностью прочитан
         reader.onload = function(e) {
-            document.getElementById('input-code').value = e.target.result;
+            document.getElementById('input-code').value = e.target.result; // Вставляем текст в левое окно
         };
-        // Читаем в кодировке UTF-8
+
+        // Запускаем чтение файла в кодировке UTF-8 (чтобы кириллица не сломалась)
         reader.readAsText(file, "UTF-8");
 
-        // Сбрасываем input, чтобы можно было загрузить тот же файл еще раз
+        // Очищаем input. Если этого не сделать, браузер не отреагирует,
+        // если пользователь попытается загрузить ТОТ ЖЕ САМЫЙ файл второй раз подряд.
         event.target.value = "";
     }
 
-    // Создание и скачивание файла из правого окна
+    /**
+     * ФУНКЦИЯ СКАЧИВАНИЯ ФАЙЛА
+     * Берет текст из правого окна и "на лету" формирует файл для скачивания.
+     */
     function downloadFile(extensionType) {
         const text = document.getElementById('output-code').value;
-        if (!text || text.includes("ОШИБКА КОМПИЛЯЦИИ")) return alert("Нет готового кода для скачивания!");
 
+        // Защита: не даем скачать пустой файл или файл с текстом системной ошибки
+        if (!text || text.includes("ОШИБКА")) return alert("Нет готового кода для скачивания!");
+
+        // Определяем правильное расширение файла (.py или .java)
         let extension = extensionType;
         if (extensionType === 'native') {
             const lang = document.getElementById('target-lang').value;
             extension = lang === 'python' ? '.py' : '.java';
         }
 
-        // Создаем виртуальный файл в памяти браузера
+        // Создаем Blob (Binary Large Object) - это "виртуальный" файл в памяти браузера
         const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+
+        // Создаем невидимую ссылку <a>
         const link = document.createElement("a");
+        // Привязываем ссылку к нашему виртуальному файлу
         link.href = URL.createObjectURL(blob);
 
-        // Задаем имя файла (например: result.py или result.txt)
+        // Указываем имя, с которым файл должен скачаться на компьютер пользователя
         link.download = "result" + extension;
 
-        // Имитируем клик по ссылке для скачивания
+        // Симулируем программный клик мышкой по этой невидимой ссылке,
+        // что автоматически запускает процесс скачивания в браузере.
         document.body.appendChild(link);
         link.click();
-        document.body.removeChild(link);
+        document.body.removeChild(link); // Подчищаем за собой, удаляя ссылку
     }
 </script>
 </body>
